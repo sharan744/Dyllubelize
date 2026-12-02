@@ -11,8 +11,11 @@ Steps (all safe to re-run — anything already fixed is skipped):
     correct if more was sold than received.
  3. Their invoices were posted with $0 cost of goods sold: give the order lines
     their cost and re-post the invoice so it books COGS / reduces Inventory.
- 4. Whatever tiny rounding difference is left between the stock value and the
-    Inventory Asset account is posted as one "Inventory rounding adjustment".
+ 4. Whatever tiny rounding difference is left is posted as one "Inventory
+    rounding adjustment". Goods already taken out of stock for orders that are
+    NOT invoiced yet are still Inventory in the books (their cost moves to COGS
+    only when invoiced), so their cost is added to the stock value before
+    comparing. Any earlier rounding adjustment is replaced, not added to.
 """
 from decimal import Decimal
 
@@ -135,18 +138,50 @@ class Command(BaseCommand):
 
         # 4 — residual rounding --------------------------------------------
         w(self.style.MIGRATE_HEADING("4. Stock value vs Inventory Asset account"))
+        # Earlier rounding adjustments are replaced (so re-running never stacks them).
+        old_adj = list(JournalEntry.objects.filter(reference="INV-ROUNDING"))
+        old_net = Decimal("0")
+        for je in old_adj:
+            t = je.lines.filter(account=inv_acc).aggregate(d=Sum("debit"), c=Sum("credit"))
+            old_net += (t["d"] or Decimal("0")) - (t["c"] or Decimal("0"))
+
         valuation = Decimal("0")
         for p in Product.objects.filter(track_stock=True):
             qty = Decimal(str(p.stock_qty)) + (Decimal("0") if apply else stock_delta.get(p.id, Decimal("0")))
             valuation += (qty * (p.unit_cost_exact if apply else cost_of(p))).quantize(CENT)
+
+        # Goods out of stock for orders not invoiced yet = still Inventory in the books.
+        in_transit = Decimal("0")
+        n_open = 0
+        for o in Order.objects.filter(stock_committed=True).exclude(status__in=skip):
+            inv = Invoice.objects.filter(order=o).exclude(journal=None).first()
+            if inv and getattr(inv, "status", "") != "void":
+                continue  # invoiced: its cost is already in COGS
+            n_open += 1
+            for it in o.items.select_related("product"):
+                unit = Decimal(str(it.unit_cost or 0)) or (cost_of(it.product) if it.product else Decimal("0"))
+                in_transit += (unit * it.quantity).quantize(CENT)
+
         t = JournalLine.objects.filter(account=inv_acc).aggregate(d=Sum("debit"), c=Sum("credit"))
         books = (t["d"] or Decimal("0")) - (t["c"] or Decimal("0"))
+        books -= old_net                     # compare without earlier adjustments
         if not apply:
             books -= cogs_added
-        diff = (valuation - books).quantize(CENT)
-        w(f"   Stock value (qty x exact cost): {valuation:,.2f}")
-        w(f"   Inventory Asset account       : {books:,.2f}")
-        w(f"   Difference                    : {diff:,.2f}")
+        expected = valuation + in_transit
+        diff = (expected - books).quantize(CENT)
+        w(f"   Stock on hand (qty x exact cost)          : {valuation:,.2f}")
+        w(f"   + orders taken from stock, not invoiced ({n_open}): {in_transit:,.2f}")
+        w(f"   = should be in Inventory Asset            : {expected:,.2f}")
+        w(f"   Inventory Asset account (before adjustment): {books:,.2f}")
+        w(f"   Difference                                : {diff:,.2f}")
+        if old_adj and diff == old_net.quantize(CENT) and len(old_adj) == 1:
+            w("   the existing rounding adjustment is already correct — nothing to change")
+            diff = None
+        elif old_adj:
+            w(f"   replacing {len(old_adj)} earlier rounding adjustment(s) (net {old_net:,.2f} on Inventory)")
+            if apply:
+                for je in old_adj:
+                    acc._void_entry(je)
         if diff:
             dr, cr = (inv_acc, cogs_acc) if diff > 0 else (cogs_acc, inv_acc)
             amt = abs(diff)
@@ -157,7 +192,7 @@ class Command(BaseCommand):
                            [(dr, amt, Decimal("0"), "Inventory rounding adjustment", None, None),
                             (cr, Decimal("0"), amt, "Inventory rounding adjustment", None, None)],
                            reference="INV-ROUNDING")
-        else:
+        elif diff == 0:
             w("   already equal — nothing to post")
 
         if apply:

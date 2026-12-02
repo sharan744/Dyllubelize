@@ -124,6 +124,14 @@ def post_invoice(invoice, user=None):
     cogs_total = Z
     if invoice.order_id:
         try:
+            # Lines ordered before the product had a cost (e.g. sold before the
+            # PO arrived) get today's exact cost now, so COGS is never booked as 0.
+            for it in invoice.order.items.select_related("product"):
+                if not it.unit_cost and it.product_id:
+                    c = it.product.unit_cost_exact
+                    if c:
+                        it.unit_cost = c
+                        it.save(update_fields=["unit_cost"])
             cogs_total = q(invoice.order.total_cost)
         except Exception:
             cogs_total = Z
