@@ -148,6 +148,12 @@ class PurchaseOrder(models.Model):
             if qty and line.product:
                 line.qty_received = qty
                 line.save(update_fields=["qty_received"])
+                # Receiving goods means we hold this item in stock — switch
+                # stock tracking on if it was off (otherwise the received
+                # quantity was silently ignored and never showed in Inventory).
+                if not line.product.track_stock:
+                    line.product.track_stock = True
+                    line.product.save(update_fields=["track_stock"])
                 if line.product.track_stock:
                     line.product.adjust_stock(
                         qty, StockMovement.Kind.RESTOCK, user=user,
@@ -172,11 +178,15 @@ class PurchaseOrder(models.Model):
         # Link into the accounts (QuickBooks-style): book the received stock as
         # Inventory Asset and raise Accounts Payable to the supplier. Best-effort
         # — a problem here must never block goods receipt.
+        self._accounting_error = None
         try:
             from accounting import services as _acc
-            _acc.bill_from_po(self, user=user)
-        except Exception:
-            pass
+            if _acc.bill_from_po(self, user=user) is None and not self.bills.exists():
+                self._accounting_error = "no bill was created (check the PO has costs)"
+        except Exception as exc:  # never block goods receipt, but don't hide it
+            import logging
+            logging.getLogger(__name__).exception("PO %s accounting failed", self.po_no)
+            self._accounting_error = f"{type(exc).__name__}: {exc}"
 
 
 class PurchaseOrderLine(models.Model):

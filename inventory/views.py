@@ -413,4 +413,8 @@ def po_action(request, pk):
                 request.POST.get(f"recv_{line.id}"), str(line.qty_ordered))
         po.receive(user=request.user, received_map=received_map)
         messages.success(request, f"{po.po_no} received — stock updated.")
+        err = getattr(po, "_accounting_error", None)
+        if err:
+            messages.warning(request, f"Stock was added, but the accounting entry was not posted: {err}. "
+                                      f"Run 'python manage.py repair_po_receipts --apply' or contact support.")
     return redirect("po_detail", pk=pk)
