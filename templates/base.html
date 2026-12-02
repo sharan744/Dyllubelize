@@ -17,7 +17,7 @@
   {% endcomment %}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261022">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261202">
   {% block extra_css %}{% endblock %}
 </head>
 <body{% block body_attrs %}{% endblock %}>
@@ -278,6 +278,17 @@
       });
     });
   });
+})();
+</script>
+<script>
+/* Fixed table headers: tables not inside a scroll box stick just under the top bar. */
+(function () {
+  var bar = document.querySelector('.topbar');
+  function setH() {
+    var h = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
+    document.documentElement.style.setProperty('--topbar-h', h + 'px');
+  }
+  setH(); window.addEventListener('resize', setH);
 })();
 </script>
 {% if user.is_authenticated %}
