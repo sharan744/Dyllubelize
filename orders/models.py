@@ -308,7 +308,7 @@ class OrderItem(models.Model):
     sku = models.CharField(max_length=60)
     unit = models.CharField(max_length=20)
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
-    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=6, default=0)
     quantity = models.DecimalField(max_digits=12, decimal_places=2, default=1)
     line_discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     note = models.CharField(max_length=255, blank=True)
@@ -327,7 +327,7 @@ class OrderItem(models.Model):
             if not self.unit_price:
                 self.unit_price = self.product.selling_price
         if self.product_id and not self.unit_cost:
-            self.unit_cost = self.product.cost_price or Decimal("0")
+            self.unit_cost = self.product.unit_cost_exact or Decimal("0")
         super().save(*args, **kwargs)
 
     @property

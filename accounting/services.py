@@ -306,11 +306,14 @@ def bill_from_po(po, user=None, post=True):
     # --- Supplier bill = GOODS ONLY (that's all the supplier is owed). ---
     for l in po.lines.select_related("product").all():
         qty = q(l.qty_received or l.qty_ordered)
+        # Round once, on the line total — rounding the unit price first lost
+        # fractions of a cent on every unit (hundreds of dollars on big POs).
         if uses_landed and q(getattr(l, "unit_cost_usd", 0)) > 0:
-            unit = q(q(l.unit_cost_usd) * rate)   # supplier price in BZD, pre-expense
+            exact_unit = Decimal(l.unit_cost_usd) * Decimal(rate)  # supplier price in BZD
         else:
-            unit = q(l.unit_cost)                 # plain BZD cost (old-style PO)
-        amt = q(qty * unit)
+            exact_unit = Decimal(l.unit_cost)                    # plain BZD cost
+        unit = q(exact_unit)
+        amt = q(qty * exact_unit)
         if amt <= 0:
             continue
         name = l.product.name if l.product_id else "Item"
@@ -376,7 +379,8 @@ def void_po_expenses(po, user=None):
 def write_off_inventory(product, qty, unit_cost=None, user=None, reference=""):
     """Damage / shrinkage: Dr Inventory Shrinkage ; Cr Inventory Asset."""
     ensure_chart()
-    cost = q(unit_cost if unit_cost is not None else getattr(product, "cost_price", 0))
+    cost = Decimal(str(unit_cost if unit_cost is not None else
+                       (getattr(product, "unit_cost_exact", None) or getattr(product, "cost_price", 0))))
     value = q(abs(Decimal(str(qty or 0))) * cost)
     if value <= 0:
         return None

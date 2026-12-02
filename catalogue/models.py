@@ -75,7 +75,13 @@ class Product(models.Model):
         "Reorder point", max_digits=12, decimal_places=2, default=0,
         help_text="Flag for reorder when stock reaches this level (0 = no alert).",
     )
-    track_stock = models.BooleanField(default=False)
+    # Every product is a stocked item for a distributor: receipts add, sales
+    # subtract (stock may go negative if sold before the goods arrive).
+    track_stock = models.BooleanField(default=True)
+    # Exact average cost per unit (6 decimals). cost_price is this rounded to
+    # cents for display. Valuation and cost of goods sold use the exact value so
+    # the inventory report and the Inventory Asset account agree to the cent.
+    cost_exact = models.DecimalField(max_digits=16, decimal_places=6, default=0, editable=False)
     taxable = models.BooleanField(
         "GST / tax applies", default=True,
         help_text="Tick if GST (or the configured tax) is charged on this item. "
@@ -102,6 +108,22 @@ class Product(models.Model):
     def __str__(self):
         return f"{self.name} ({self.sku})"
 
+    def save(self, *args, **kwargs):
+        # Cost Price typed by hand (product form / import) -> the exact cost follows it.
+        cp = Decimal(str(self.cost_price or 0)).quantize(Decimal("0.01"))
+        ce = Decimal(str(self.cost_exact or 0))
+        if ce.quantize(Decimal("0.01")) != cp:
+            self.cost_exact = cp
+            uf = kwargs.get("update_fields")
+            if uf is not None and "cost_exact" not in uf:
+                kwargs["update_fields"] = list(uf) + ["cost_exact"]
+        super().save(*args, **kwargs)
+
+    @property
+    def unit_cost_exact(self):
+        """Exact cost per unit (falls back to Cost Price)."""
+        return Decimal(str(self.cost_exact or 0)) or Decimal(str(self.cost_price or 0))
+
     @property
     def unit_label(self):
         return self.get_unit_display()
@@ -121,7 +143,7 @@ class Product(models.Model):
 
     @property
     def stock_value(self):
-        return (self.stock_qty * self.cost_price)
+        return (self.stock_qty * self.unit_cost_exact).quantize(Decimal("0.01"))
 
     def similar_products(self, limit=8):
         return (Product.objects.filter(category=self.category, is_active=True)

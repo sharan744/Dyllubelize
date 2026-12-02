@@ -154,6 +154,17 @@ class PurchaseOrder(models.Model):
                 if not line.product.track_stock:
                     line.product.track_stock = True
                     line.product.save(update_fields=["track_stock"])
+                # Weighted-average cost (QuickBooks-style), kept to 6 decimals.
+                new_cost = None
+                if line.unit_cost:
+                    p = line.product
+                    old_q = Decimal(str(p.stock_qty or 0))
+                    old_c = p.unit_cost_exact
+                    if old_q > 0 and old_c > 0:
+                        new_cost = (old_q * old_c + qty * line.unit_cost) / (old_q + qty)
+                    else:
+                        new_cost = Decimal(line.unit_cost)
+                    new_cost = new_cost.quantize(Decimal("0.000001"))
                 if line.product.track_stock:
                     line.product.adjust_stock(
                         qty, StockMovement.Kind.RESTOCK, user=user,
@@ -162,10 +173,10 @@ class PurchaseOrder(models.Model):
                 # Update the catalogue from this PO: landed cost always, and the
                 # selling price when one was entered on the PO line.
                 fields = []
-                if line.unit_cost:
-                    # cost_price is a 2-decimal field — round the landed cost for it.
-                    line.product.cost_price = line.unit_cost.quantize(Decimal("0.01"))
-                    fields.append("cost_price")
+                if new_cost is not None:
+                    line.product.cost_exact = new_cost
+                    line.product.cost_price = new_cost.quantize(Decimal("0.01"))
+                    fields += ["cost_exact", "cost_price"]
                 if getattr(line, "sell_price", 0) and line.sell_price > 0:
                     line.product.selling_price = line.sell_price
                     fields.append("selling_price")
