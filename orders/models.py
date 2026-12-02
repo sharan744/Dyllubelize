@@ -256,9 +256,10 @@ class Order(models.Model):
             changed_by=user, note=note,
         )
         # --- Inventory side effects ---
-        if new_status == OrderStatus.SUBMITTED:
-            self.commit_stock(user)
-        elif new_status in (OrderStatus.REJECTED, OrderStatus.CANCELLED):
+        # Stock is NOT taken when the order is placed — it comes out when the
+        # invoice is created (accounting.services.invoice_from_order). Orders
+        # waiting in review / processing only count as "on pending orders".
+        if new_status in (OrderStatus.REJECTED, OrderStatus.CANCELLED):
             self.release_stock(user)
         # --- Accounts linkage: on delivery, auto-raise the customer invoice
         # (Dr A/R, Cr Sales/Tax ; Dr COGS, Cr Inventory). Best-effort. ---
@@ -269,8 +270,8 @@ class Order(models.Model):
             except Exception:
                 pass
 
-    def commit_stock(self, user=None):
-        """Take this order's quantities out of stock (once)."""
+    def commit_stock(self, user=None, note=None):
+        """Take this order's quantities out of stock (once) — done when invoiced."""
         if self.stock_committed:
             return
         from catalogue.models import StockMovement
@@ -278,12 +279,12 @@ class Order(models.Model):
             if it.product and it.product.track_stock:
                 it.product.adjust_stock(
                     -it.quantity, StockMovement.Kind.ORDER_OUT,
-                    order=self, user=user, note=f"Order {self.order_no} placed",
+                    order=self, user=user, note=note or f"Order {self.order_no} invoiced",
                 )
         self.stock_committed = True
         self.save(update_fields=["stock_committed"])
 
-    def release_stock(self, user=None):
+    def release_stock(self, user=None, note=None):
         """Return this order's quantities to stock (once)."""
         if not self.stock_committed:
             return
@@ -294,7 +295,7 @@ class Order(models.Model):
                 it.product.adjust_stock(
                     it.quantity, StockMovement.Kind.RETURN_IN,
                     order=self, user=user,
-                    note=f"Order {self.order_no} {label} — returned to stock",
+                    note=note or f"Order {self.order_no} {label} — returned to stock",
                 )
         self.stock_committed = False
         self.save(update_fields=["stock_committed"])

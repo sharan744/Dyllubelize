@@ -48,6 +48,8 @@ class ProductSerializer(serializers.ModelSerializer):
     image = serializers.SerializerMethodField()
     image_full = serializers.SerializerMethodField()
     nearest_expiry = serializers.SerializerMethodField()
+    pending_qty = serializers.SerializerMethodField()
+    available_qty = serializers.SerializerMethodField()
     category_name = serializers.CharField(source="category.name", read_only=True)
     unit_label = serializers.CharField(source="get_unit_display", read_only=True)
 
@@ -56,7 +58,17 @@ class ProductSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "sku", "brand", "category", "category_name",
                   "unit", "unit_label", "selling_price", "stock_qty",
                   "track_stock", "is_perishable", "nearest_expiry", "taxable",
-                  "image", "image_full")
+                  "image", "image_full", "pending_qty", "available_qty")
+
+    def _pending(self, obj):
+        m = self.context.get("pending_map")
+        return m.get(obj.pk, 0) if m is not None else obj.pending_qty
+
+    def get_pending_qty(self, obj):
+        return float(self._pending(obj))
+
+    def get_available_qty(self, obj):
+        return float(obj.stock_qty) - float(self._pending(obj))
 
     def get_nearest_expiry(self, obj):
         # Costs a DB query per product, so only look it up for perishables.

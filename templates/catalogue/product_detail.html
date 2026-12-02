@@ -37,6 +37,8 @@
               {% if product.out_of_stock %}<span class="pill rejected"><span class="dot"></span>Out of stock</span>
               {% elif product.needs_reorder %}<span class="pill review"><span class="dot"></span>Low: {{ product.stock_qty|floatformat:0 }} left</span>
               {% else %}<span class="pill dispatched"><span class="dot"></span>{{ product.stock_qty|floatformat:0 }} in stock</span>{% endif %}
+              {% if product.pending_qty %}<span class="pill draft" title="On orders placed but not invoiced yet">{{ product.pending_qty|floatformat:0 }} on orders</span>
+              <span class="pill {% if product.available_qty > 0 %}confirmed{% else %}rejected{% endif %}">{{ product.available_qty|floatformat:0 }} available</span>{% endif %}
             {% endif %}
             {% if not product.is_active %}<span class="pill draft"><span class="dot"></span>Inactive</span>{% endif %}
           </div>

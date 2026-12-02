@@ -90,8 +90,9 @@ def products(request):
         qs = qs.filter(Q(name__icontains=q) | Q(sku__icontains=q))
     if cat:
         qs = qs.filter(category_id=cat)
+    pm = Product.pending_map()   # one query for "on pending orders"
     return Response(ProductSerializer(qs, many=True,
-                                      context={"request": request}).data)
+                                      context={"request": request, "pending_map": pm}).data)
 
 
 @api_view(["GET", "DELETE"])

@@ -119,6 +119,31 @@ class Product(models.Model):
                 kwargs["update_fields"] = list(uf) + ["cost_exact"]
         super().save(*args, **kwargs)
 
+    # ---- Stock promised to orders that are not invoiced yet ----
+    PENDING_EXCLUDE = ("draft", "rejected", "cancelled")
+
+    @staticmethod
+    def pending_map(product_ids=None):
+        """{product_id: qty} on orders placed but not invoiced yet (one query)."""
+        from django.db.models import Sum
+        from orders.models import OrderItem
+        qs = (OrderItem.objects
+              .filter(order__stock_committed=False)
+              .exclude(order__status__in=Product.PENDING_EXCLUDE))
+        if product_ids is not None:
+            qs = qs.filter(product_id__in=list(product_ids))
+        return {r["product_id"]: r["q"] for r in qs.values("product_id").annotate(q=Sum("quantity"))}
+
+    @property
+    def pending_qty(self):
+        if not hasattr(self, "_pending"):
+            self._pending = Product.pending_map([self.pk]).get(self.pk, Decimal("0"))
+        return self._pending
+
+    @property
+    def available_qty(self):
+        return Decimal(str(self.stock_qty or 0)) - Decimal(str(self.pending_qty or 0))
+
     @property
     def unit_cost_exact(self):
         """Exact cost per unit (falls back to Cost Price)."""

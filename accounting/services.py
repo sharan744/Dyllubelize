@@ -159,8 +159,13 @@ def void_invoice(invoice, user=None):
     invoice.journal = None
     invoice.status = DocStatus.VOID
     invoice.save(update_fields=["journal", "status"])
+    # Voided / deleted invoice -> its goods go back on the shelf.
+    order = getattr(invoice, "order", None)
+    if order is not None and order.stock_committed:
+        order.release_stock(user, note=f"Invoice {invoice.number} voided — returned to stock")
 
 
+@transaction.atomic
 def invoice_from_order(order, user=None, tax_percent=None, terms_days=30, post=True):
     """Build (and optionally post) an Invoice mirroring an order's priced lines."""
     from core.models import SiteSetting
@@ -185,6 +190,8 @@ def invoice_from_order(order, user=None, tax_percent=None, terms_days=30, post=T
             invoice=inv, product=prod, income_account=sales,
             description=it.product_name, quantity=it.quantity, unit_price=it.unit_price,
             taxable=getattr(prod, "taxable", True))
+    # Stock leaves the shelf when the invoice is created (client's rule).
+    order.commit_stock(user, note=f"Invoice {inv.number} — order {order.order_no}")
     if post:
         post_invoice(inv, user=user)
     return inv

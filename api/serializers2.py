@@ -91,7 +91,21 @@ class InventoryProductSerializer(serializers.ModelSerializer):
         fields = ("id", "name", "sku", "brand", "category_name", "unit", "unit_label",
                   "stock_qty", "reorder_point", "cost_price", "selling_price",
                   "track_stock", "is_perishable", "nearest_expiry",
-                  "low_stock", "out_of_stock", "needs_reorder", "stock_value", "image")
+                  "low_stock", "out_of_stock", "needs_reorder", "stock_value", "image",
+                  "pending_qty", "available_qty")
+
+    pending_qty = serializers.SerializerMethodField()
+    available_qty = serializers.SerializerMethodField()
+
+    def _pending(self, obj):
+        m = self.context.get("pending_map")
+        return m.get(obj.pk, 0) if m is not None else obj.pending_qty
+
+    def get_pending_qty(self, obj):
+        return float(self._pending(obj))
+
+    def get_available_qty(self, obj):
+        return float(obj.stock_qty) - float(self._pending(obj))
 
     def get_stock_value(self, obj):
         return float(obj.stock_value)

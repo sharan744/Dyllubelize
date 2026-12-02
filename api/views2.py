@@ -134,7 +134,8 @@ def inventory_overview(request):
         products = [p for p in products if p.needs_reorder]
     elif flt == "out":
         products = [p for p in products if p.out_of_stock]
-    data = InventoryProductSerializer(products, many=True, context={"request": request}).data
+    data = InventoryProductSerializer(products, many=True, context={
+        "request": request, "pending_map": Product.pending_map()}).data
     totals = {
         "sku_count": len(products),
         "stock_value": float(sum((p.stock_value for p in products), Z)),

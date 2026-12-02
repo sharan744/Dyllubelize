@@ -34,6 +34,9 @@ def inventory_overview(request):
     if only_low:
         products = [p for p in products if p.needs_reorder]
 
+    pm = Product.pending_map()
+    for p in products:
+        p._pending = pm.get(p.pk, Decimal("0"))
     total_value = sum((p.stock_value for p in products), Decimal("0.00"))
     low_count = sum(1 for p in products if p.needs_reorder)
     return render(request, "inventory/overview.html", {

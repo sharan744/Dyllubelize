@@ -22,13 +22,15 @@
 
 <div class="card"><div class="table-wrap">
 <table class="tbl">
-  <thead><tr><th>Product</th><th class="num">In stock</th><th class="num">Reorder pt</th><th class="num">Cost</th><th class="num">Value</th><th>Status</th><th>Quick stock-in</th></tr></thead>
+  <thead><tr><th>Product</th><th class="num">In stock</th><th class="num" title="On orders placed but not invoiced yet">On orders</th><th class="num" title="In stock minus on orders">Available</th><th class="num">Reorder pt</th><th class="num">Cost</th><th class="num">Value</th><th>Status</th><th>Quick stock-in</th></tr></thead>
   <tbody>
     {% for p in products %}
     <tr>
       <td><b>{{ p.name }}</b><div class="mono small muted">{{ p.sku }}</div></td>
       <td class="num"><b>{{ p.stock_qty|floatformat:0 }}</b> <span class="small muted">{{ p.unit_label }}</span>
         {% if p.is_perishable %}<div class="small" style="color:#b8791b">{% if p.nearest_expiry %}exp {{ p.nearest_expiry|date:"d M Y" }}{% else %}perishable{% endif %}</div>{% endif %}</td>
+      <td class="num">{% if p.pending_qty %}{{ p.pending_qty|floatformat:0 }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num"><b{% if p.available_qty < 0 %} style="color:#c92a2a"{% endif %}>{{ p.available_qty|floatformat:0 }}</b></td>
       <td class="num">{{ p.reorder_point|floatformat:0 }}</td>
       <td class="num">{{ site.currency_symbol }}{{ p.cost_price|floatformat:2 }}</td>
       <td class="num">{{ site.currency_symbol }}{{ p.stock_value|floatformat:2|intcomma }}</td>
@@ -46,7 +48,7 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="7"><div class="empty">{% include 'core/_icon.html' with name='box' %}<h3>No products</h3><p>Only stock-tracked products appear here.</p></div></td></tr>
+    <tr><td colspan="9"><div class="empty">{% include 'core/_icon.html' with name='box' %}<h3>No products</h3><p>Only stock-tracked products appear here.</p></div></td></tr>
     {% endfor %}
   </tbody>
 </table>
