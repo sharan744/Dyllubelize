@@ -198,6 +198,7 @@ class OrderDetailSerializer(OrderListSerializer):
     tax_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     total_with_tax = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     can_edit_lines = serializers.SerializerMethodField()
+    simple_flow = serializers.SerializerMethodField()   # no dispatch/delivery steps
 
     class Meta(OrderListSerializer.Meta):
         fields = OrderListSerializer.Meta.fields + (
@@ -205,11 +206,15 @@ class OrderDetailSerializer(OrderListSerializer):
             "discount_amount", "tax_label", "tax_percent_effective",
             "taxable_subtotal", "tax_amount", "total_with_tax",
             "progress_percent", "confirmed_at", "completed_at",
-            "can_edit_lines", "items", "logs")
+            "can_edit_lines", "simple_flow", "items", "logs")
 
     def get_logs(self, obj):
         qs = obj.status_logs.all().order_by("created_at") if hasattr(obj, "status_logs") else []
         return StatusLogSerializer(qs, many=True).data
+
+    def get_simple_flow(self, obj):
+        from core.models import SiteSetting
+        return bool(getattr(SiteSetting.get(), "processing_invoice_flow", False))
 
     def get_can_edit_lines(self, obj):
         req = self.context.get("request")

@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from accounts.models import Role
 from catalogue.models import Category, Product, StockMovement
 from orders.models import (
-    Customer, Order, OrderItem, OrderStatus, STATUS_PIPELINE,
+    Customer, Order, OrderItem, OrderStatus, STATUS_PIPELINE, price_ex_gst,
 )
 from .serializers import (
     UserSerializer, CategorySerializer, ProductSerializer, ProductDetailSerializer,
@@ -217,7 +217,8 @@ def _create_order(request):
         OrderItem.objects.create(
             order=order, product=product, product_name=product.name,
             sku=product.sku, unit=product.get_unit_display(),
-            unit_price=_dec(it.get("price", product.selling_price)),
+            # app sends the catalogue (GST-inclusive) price -> store it without GST
+            unit_price=price_ex_gst(_dec(it.get("price", product.selling_price)), product),
             quantity=_dec(it.get("qty", 1) or 1),
             line_discount_percent=_dec(it.get("discount", 0)),
             note=str(it.get("note", ""))[:255])
@@ -258,6 +259,17 @@ def order_action(request, pk):
     if action not in _ACTIONS:
         return Response({"detail": f"Unknown action '{action}'."}, status=http.HTTP_400_BAD_REQUEST)
     new_status, roles = _ACTIONS[action]
+    # "Processing creates the invoice" ON = no dispatch / delivery steps:
+    # Mark ready (from processing) or any dispatch/deliver/complete step goes
+    # straight to Completed (which raises the invoice and takes the stock).
+    from core.models import SiteSetting
+    if getattr(SiteSetting.get(), "processing_invoice_flow", False):
+        if (action == "ready" and o.status == OrderStatus.PROCESSING) or (
+                action in ("dispatch", "deliver", "complete") and o.status in (
+                    OrderStatus.READY, OrderStatus.DISPATCHED, OrderStatus.DELIVERED)):
+            new_status = OrderStatus.COMPLETED
+            roles = (Role.PROCESSING, Role.DISPATCH, Role.DELIVERY, Role.TEAM_LEAD)
+            action = "complete"
     if not (u.is_admin_role or u.role in roles):
         return Response({"detail": "You don't have permission for this action."},
                         status=http.HTTP_403_FORBIDDEN)
@@ -306,7 +318,7 @@ def order_line_add(request, pk):
         qty = Decimal("1")
     it = OrderItem.objects.create(
         order=order, product=product, product_name=product.name, sku=product.sku,
-        unit=product.get_unit_display(), unit_price=product.selling_price,
+        unit=product.get_unit_display(), unit_price=price_ex_gst(product.selling_price, product),
         unit_cost=product.cost_price or Decimal("0"), quantity=qty)
     try:
         if order.stock_committed and product.track_stock:

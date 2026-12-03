@@ -301,6 +301,41 @@ class Order(models.Model):
         self.save(update_fields=["stock_committed"])
 
 
+# ---------------------------------------------------------------------------
+# Catalogue selling prices INCLUDE GST. Order / invoice lines store the price
+# WITHOUT GST, and GST is added back on the invoice:
+#   $30.00 incl. GST  ->  line price 30 / 1.125 = $26.67  ->  + GST = $30.00
+# Products marked "not taxable" keep their price as is.
+# ---------------------------------------------------------------------------
+def _gst_rate():
+    try:
+        from core.models import SiteSetting
+        s = SiteSetting.get()
+        if getattr(s, "tax_enabled", False):
+            return Decimal(str(s.tax_percent or 0))
+    except Exception:
+        pass
+    return Decimal("0")
+
+
+def price_ex_gst(gross, product=None):
+    """GST-inclusive catalogue price -> line price without GST."""
+    gross = Decimal(str(gross or 0))
+    rate = _gst_rate()
+    if not rate or (product is not None and not getattr(product, "taxable", True)):
+        return gross.quantize(Decimal("0.01"))
+    return (gross / (Decimal("1") + rate / Decimal("100"))).quantize(Decimal("0.01"))
+
+
+def price_incl_gst(net, product=None):
+    """Line price without GST -> GST-inclusive price (for showing in the cart)."""
+    net = Decimal(str(net or 0))
+    rate = _gst_rate()
+    if not rate or (product is not None and not getattr(product, "taxable", True)):
+        return net.quantize(Decimal("0.01"))
+    return (net * (Decimal("1") + rate / Decimal("100"))).quantize(Decimal("0.01"))
+
+
 class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey("catalogue.Product", on_delete=models.PROTECT)
@@ -326,7 +361,7 @@ class OrderItem(models.Model):
             self.sku = self.product.sku
             self.unit = self.product.get_unit_display()
             if not self.unit_price:
-                self.unit_price = self.product.selling_price
+                self.unit_price = price_ex_gst(self.product.selling_price, self.product)
         if self.product_id and not self.unit_cost:
             self.unit_cost = self.product.unit_cost_exact or Decimal("0")
         super().save(*args, **kwargs)

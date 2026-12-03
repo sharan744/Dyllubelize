@@ -18,6 +18,7 @@ urlpatterns = [
     path("new/", views.order_create, name="order_create"),
     path("<int:pk>/", views.order_detail, name="order_detail"),
     path("<int:pk>/edit/", views.order_edit, name="order_edit"),
+    path("<int:pk>/step/", views.order_quick_status, name="order_quick_status"),
     path("<int:pk>/quotation/", views.order_quotation, name="order_quotation"),
     path("<int:pk>/invoice/", views.order_invoice, name="order_invoice"),
     path("<int:pk>/invoice.pdf", views.order_invoice_pdf, name="order_invoice_pdf"),

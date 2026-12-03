@@ -13,7 +13,7 @@ from accounts.models import Role
 from catalogue.models import Product
 from core.permissions import role_required, access_required, ALL_STAFF
 from .forms import CustomerForm
-from .models import Customer, Order, OrderItem, OrderStatus
+from .models import Customer, Order, OrderItem, OrderStatus, price_ex_gst, price_incl_gst
 
 
 def brand_logo_flowable(height_mm=16):
@@ -258,7 +258,8 @@ def order_edit(request, pk):
 
     items = [{
         "id": i.product_id, "name": i.product_name, "sku": i.sku,
-        "unit": i.unit, "price": float(i.unit_price),
+        # cart works in GST-inclusive prices (like the catalogue)
+        "unit": i.unit, "price": float(price_incl_gst(i.unit_price, i.product)),
         "qty": float(i.quantity), "discount": float(i.line_discount_percent),
         "note": i.note,
     } for i in order.items.all()]
@@ -310,7 +311,8 @@ def _save_order(request, order=None):
         OrderItem.objects.create(
             order=order, product=product,
             product_name=product.name, sku=product.sku, unit=product.get_unit_display(),
-            unit_price=Decimal(str(it.get("price", product.selling_price))),
+            # price in the cart includes GST -> store it without GST
+            unit_price=price_ex_gst(Decimal(str(it.get("price", product.selling_price))), product),
             quantity=Decimal(str(it.get("qty", 1) or 1)),
             line_discount_percent=Decimal(str(it.get("discount", 0) or 0)),
             note=str(it.get("note", ""))[:255],
@@ -945,7 +947,7 @@ def order_line_add(request, pk):
         qty = Decimal("1")
     it = OrderItem.objects.create(
         order=order, product=product, product_name=product.name, sku=product.sku,
-        unit=product.get_unit_display(), unit_price=product.selling_price,
+        unit=product.get_unit_display(), unit_price=price_ex_gst(product.selling_price, product),
         unit_cost=product.cost_price or Decimal("0"), quantity=qty)
     try:
         if order.stock_committed and product.track_stock:
@@ -1167,6 +1169,59 @@ def processing_action(request, pk):
         order.set_status(OrderStatus.READY, user=request.user, note="Ready for dispatch")
         messages.success(request, f"Order {order.order_no} is Ready for Dispatch.")
     return redirect("processing_queue")
+
+# ============================================================
+# Quick status steps on the web order page (same as the mobile app):
+# Ready -> Dispatched -> Delivered -> Completed
+# ============================================================
+_QUICK_STEPS = {
+    # action: (required current status, new status, roles allowed besides admin, note)
+    "dispatch": (OrderStatus.READY, OrderStatus.DISPATCHED, (Role.DISPATCH,), "Marked dispatched"),
+    "deliver": (OrderStatus.DISPATCHED, OrderStatus.DELIVERED, (Role.DELIVERY,), "Marked delivered"),
+    "complete": (OrderStatus.DELIVERED, OrderStatus.COMPLETED, (Role.DELIVERY, Role.TEAM_LEAD), "Order completed"),
+}
+
+
+@login_required
+def order_quick_status(request, pk):
+    order = get_object_or_404(Order, pk=pk)
+    if request.method != "POST":
+        return redirect("order_detail", pk=pk)
+    action = request.POST.get("action", "")
+    step = _QUICK_STEPS.get(action)
+    if not step:
+        messages.error(request, "Unknown action.")
+        return redirect("order_detail", pk=pk)
+    need, new_status, roles, note = step
+    u = request.user
+    from core.models import SiteSetting
+    if getattr(SiteSetting.get(), "processing_invoice_flow", False):
+        # No dispatch/delivery in this flow: any step completes the order.
+        need = order.status if order.status in (
+            OrderStatus.READY, OrderStatus.DISPATCHED, OrderStatus.DELIVERED) else need
+        new_status, note = OrderStatus.COMPLETED, "Order completed"
+        roles = (Role.PROCESSING, Role.DISPATCH, Role.DELIVERY, Role.TEAM_LEAD)
+        action = "complete"
+    if not (u.is_admin_role or u.role in roles):
+        messages.error(request, "You don't have permission for this step.")
+    elif order.status != need:
+        messages.error(request, f"Order is {order.get_status_display()} — it can't be "
+                                f"{new_status.label.lower()} from here.")
+    else:
+        order.set_status(new_status, user=u, note=note)
+        try:
+            from core import notifications
+            if action == "dispatch":
+                notifications.notify_dispatched(order)
+            elif action == "deliver":
+                notifications.notify_delivered(order)
+        except Exception:
+            pass
+        inv = _order_invoice_obj(order)
+        extra = f" Invoice {inv.number} created." if inv and action in ("deliver", "complete") else ""
+        messages.success(request, f"Order {order.order_no}: {new_status.label}.{extra}")
+    return redirect("order_detail", pk=pk)
+
 
 # ============================================================
 # Customer page: convert an order to an invoice / delete an order
