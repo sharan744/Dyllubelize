@@ -245,6 +245,11 @@ table.tbl thead th {
   box-shadow: inset 0 -1px 0 var(--line);   /* keeps the line under the header while sticky */
 }
 .table-wrap > table.tbl thead th { top: 0; }
+/* Editable line tables (invoice form) let suggestion lists spill out of the
+   box, so they must NOT be height-capped — their header sticks to the page. */
+.table-wrap[style*="overflow:visible"], .table-wrap[style*="overflow: visible"] { max-height: none; }
+.table-wrap[style*="overflow:visible"] > table.tbl thead th,
+.table-wrap[style*="overflow: visible"] > table.tbl thead th { top: var(--topbar-h, 0px); }
 @media print {
   .table-wrap { max-height: none !important; overflow: visible !important; }
   table.tbl thead th { position: static !important; box-shadow: none !important; }
