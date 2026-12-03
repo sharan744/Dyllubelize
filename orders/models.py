@@ -201,6 +201,27 @@ class Order(models.Model):
         """Tax-inclusive total — the amount the customer is actually invoiced."""
         return (self.total + self.tax_amount).quantize(Decimal("0.01"))
 
+    # ---- Incentives: an order counts as a sale for its salesperson once it is
+    # invoiced (or delivered / completed). Dated by the invoice date. ----
+    @staticmethod
+    def incentive_queryset():
+        from django.db.models import Q
+        return (Order.objects
+                .filter(Q(status__in=[OrderStatus.DELIVERED, OrderStatus.COMPLETED])
+                        | (Q(invoice__isnull=False) & ~Q(invoice__status="void")))
+                .exclude(status__in=[OrderStatus.CANCELLED, OrderStatus.REJECTED])
+                .distinct())
+
+    @property
+    def sale_date(self):
+        """Date the sale counts on: invoice date, else completion / confirmation date."""
+        inv = getattr(self, "invoice", None)
+        if inv is not None and inv.status != "void" and inv.date:
+            return inv.date
+        from django.utils import timezone as _tz
+        d = self.completed_at or self.confirmed_at or self.created_at
+        return _tz.localtime(d).date()
+
     @property
     def total_cost(self):
         return sum((i.line_cost_total for i in self.items.all()), Decimal("0.00"))

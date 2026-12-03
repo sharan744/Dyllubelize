@@ -1258,7 +1258,15 @@ def order_convert_invoice(request, pk):
         try:
             from accounting import services as _acc
             inv = _acc.invoice_from_order(order, user=request.user)
-            messages.success(request, f"Invoice {inv.number} created for order {order.order_no}.")
+            from core.models import SiteSetting
+            if getattr(SiteSetting.get(), "processing_invoice_flow", False) and \
+                    order.status not in (OrderStatus.COMPLETED,):
+                # No dispatch/delivery in this flow: invoiced = done.
+                order.set_status(OrderStatus.COMPLETED, user=request.user,
+                                 note=f"Invoice {inv.number} created")
+                messages.success(request, f"Invoice {inv.number} created — order {order.order_no} completed.")
+            else:
+                messages.success(request, f"Invoice {inv.number} created for order {order.order_no}.")
         except Exception as e:
             messages.error(request, f"Could not create the invoice: {e}")
     return redirect(back)

@@ -437,7 +437,7 @@ def order_dispatch(request, pk):
 @api_view(["GET"])
 def incentives(request):
     """Salesperson incentives: sales, margin and incentive (% of margin) on
-    delivered/completed orders. Admin only. Optional ?start=YYYY-MM-DD&end=YYYY-MM-DD."""
+    invoiced (or delivered/completed) orders. Admin only. Optional ?start=YYYY-MM-DD&end=YYYY-MM-DD."""
     if not request.user.is_admin_role:
         return Response({"detail": "Admins only."}, status=http.HTTP_403_FORBIDDEN)
     from orders.models import Order, OrderStatus
@@ -458,14 +458,13 @@ def incentives(request):
     end = _parse("end", today)
     default_rate = SiteSetting.get().incentive_percent
 
-    orders = (Order.objects
-              .filter(status__in=[OrderStatus.DELIVERED, OrderStatus.COMPLETED])
-              .select_related("salesperson").prefetch_related("items"))
+    # Invoiced orders count for the salesperson (plus delivered / completed ones).
+    orders = (Order.incentive_queryset()
+              .select_related("salesperson", "invoice").prefetch_related("items"))
 
     data = {}
     for o in orders:
-        d = o.completed_at or o.confirmed_at or o.created_at
-        if not (start <= timezone.localtime(d).date() <= end):
+        if not (start <= o.sale_date <= end):
             continue
         sp = o.salesperson
         key = sp.id if sp else 0

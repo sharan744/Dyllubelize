@@ -514,17 +514,16 @@ def incentives(request):
     start, end = _parse_range(request)
     default_rate = SiteSetting.get().incentive_percent
 
+    # Invoiced orders count for the salesperson (plus delivered / completed ones).
     orders = _orders_for_accounting(
-        Order.objects
-        .filter(status__in=[OrderStatus.DELIVERED, OrderStatus.COMPLETED])
-        .select_related("salesperson")
+        Order.incentive_queryset()
+        .select_related("salesperson", "invoice")
         .prefetch_related("items")
     )
 
     data = {}
     for o in orders:
-        d = o.completed_at or o.confirmed_at or o.created_at
-        if not (start <= timezone.localtime(d).date() <= end):
+        if not (start <= o.sale_date <= end):
             continue
         sp = o.salesperson
         key = sp.id if sp else 0
@@ -548,3 +547,76 @@ def incentives(request):
         "rows": rows, "start": start, "end": end, "default_rate": default_rate,
         "tot_sales": tot_sales, "tot_margin": tot_margin, "tot_inc": tot_inc,
     })
+
+# ============================================================
+# Low stock list (Reports)
+# ============================================================
+def _low_stock_rows(threshold, category_id=None):
+    """Tracked, active products at or below their reorder level.
+    A product's own reorder point is used when set; otherwise `threshold`.
+    Out-of-stock items first, then the biggest shortfall."""
+    from catalogue.models import Product
+    qs = (Product.objects.filter(is_active=True, track_stock=True)
+          .select_related("category"))
+    if category_id:
+        qs = qs.filter(category_id=category_id)
+    rows = []
+    for p in qs:
+        level = p.reorder_point if (p.reorder_point or 0) > 0 else threshold
+        if p.stock_qty > level:
+            continue
+        out = p.stock_qty <= 0
+        rows.append({
+            "name": p.name, "sku": p.sku,
+            "category": p.category.name if p.category_id else "",
+            "unit": p.get_unit_display(),
+            "stock": p.stock_qty, "level": level,
+            "short": max(level - p.stock_qty, Decimal("0")),
+            "status": "Out of stock" if out else "Low",
+            "out": out, "own_level": (p.reorder_point or 0) > 0,
+        })
+    rows.sort(key=lambda r: (not r["out"], -r["short"], r["name"].lower()))
+    return rows
+
+
+def _low_stock_params(request):
+    try:
+        threshold = Decimal(request.GET.get("threshold") or "10")
+        if threshold < 0:
+            threshold = Decimal("10")
+    except Exception:
+        threshold = Decimal("10")
+    cat = request.GET.get("category") or ""
+    return threshold, (int(cat) if cat.isdigit() else None)
+
+
+@role_required()  # admin only, like the other reports
+def low_stock_report(request):
+    from catalogue.models import Category
+    threshold, cat_id = _low_stock_params(request)
+    rows = _low_stock_rows(threshold, cat_id)
+    return render(request, "core/low_stock.html", {
+        "rows": rows, "threshold": threshold, "category_id": cat_id,
+        "categories": Category.objects.all().order_by("name"),
+        "out_count": sum(1 for r in rows if r["out"]),
+        "low_count": sum(1 for r in rows if not r["out"]),
+        "generated": timezone.localtime(),
+    })
+
+
+@role_required()
+def low_stock_export(request):
+    import csv
+    from django.http import HttpResponse
+    threshold, cat_id = _low_stock_params(request)
+    rows = _low_stock_rows(threshold, cat_id)
+    resp = HttpResponse(content_type="text/csv")
+    resp["Content-Disposition"] = (
+        f'attachment; filename="low_stock_{timezone.localdate():%Y-%m-%d}.csv"')
+    w = csv.writer(resp)
+    w.writerow(["Product", "SKU", "Category", "Unit", "In stock", "Reorder level",
+                "Short by", "Status"])
+    for r in rows:
+        w.writerow([r["name"], r["sku"], r["category"], r["unit"], r["stock"],
+                    r["level"], r["short"], r["status"]])
+    return resp
