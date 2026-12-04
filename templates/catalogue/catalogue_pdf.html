@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block title %}Catalogue PDF{% endblock %}
+{% block page_title %}Catalogue PDF{% endblock %}
+{% block subheading %}<div class="sub">Download the product catalogue to send to customers</div>{% endblock %}
+{% block content %}
+<a href="{% url 'catalogue' %}" class="back-link">{% include 'core/_icon.html' with name='back' %} Back to catalogue</a>
+<form method="get" target="_blank" id="pdf-form" class="card card-pad" style="max-width:760px">
+  <input type="hidden" name="go" value="1">
+
+  <h3 style="margin-top:0">Prices</h3>
+  <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+    <input type="radio" name="prices" value="1" checked> With prices <span class="muted">(selling price{% if site.tax_enabled %}, incl. GST{% endif %})</span></label>
+  <label class="small" style="display:flex;gap:8px;align-items:center">
+    <input type="radio" name="prices" value="0"> Without prices</label>
+
+  <h3 style="margin-top:20px;display:flex;align-items:center;gap:12px">Categories
+    <span class="small muted" style="font-weight:400">
+      <a href="#" id="all">Select all</a> · <a href="#" id="none">Clear</a></span></h3>
+  <p class="small muted" style="margin-top:-6px">Leave all ticked for the full catalogue.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 16px">
+    {% for c in categories %}
+    <label class="small" style="display:flex;gap:8px;align-items:center">
+      <input type="checkbox" name="cat" value="{{ c.pk }}" checked> {{ c.name }}
+      <span class="muted">({{ c.active_product_count }})</span></label>
+    {% endfor %}
+  </div>
+
+  <div class="form-actions" style="margin-top:20px">
+    <button class="btn btn-primary" id="go">{% include 'core/_icon.html' with name='file' %} Download PDF</button>
+    <span class="small muted" id="hint">The first download can take up to a minute for the full catalogue; after that it's instant until products change.</span>
+  </div>
+</form>
+<script>
+(function () {
+  var boxes = document.querySelectorAll('input[name=cat]');
+  document.getElementById('all').onclick = function (e) { e.preventDefault(); boxes.forEach(function (b) { b.checked = true; }); };
+  document.getElementById('none').onclick = function (e) { e.preventDefault(); boxes.forEach(function (b) { b.checked = false; }); };
+  document.getElementById('pdf-form').addEventListener('submit', function (e) {
+    var n = Array.prototype.filter.call(boxes, function (b) { return b.checked; }).length;
+    if (!n) { e.preventDefault(); alert('Tick at least one category.'); }
+  });
+})();
+</script>
+{% endblock %}

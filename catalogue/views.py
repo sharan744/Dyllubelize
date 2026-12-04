@@ -158,3 +158,49 @@ def product_delete(request, pk):
     except Exception as e:
         messages.error(request, f"Could not delete “{name}”: {e}")
     return redirect("product_list")
+
+
+# ---------------- Catalogue PDF (CR-UDL-001) ----------------
+PDF_LINK_SALT = "udl.catalogue.pdf"
+PDF_LINK_MAX_AGE = 15 * 60          # seconds a mobile download link stays valid
+
+
+def _parse_cat_ids(raw):
+    ids = []
+    for part in (raw or "").replace(" ", "").split(","):
+        if part.isdigit():
+            ids.append(int(part))
+    return ids
+
+
+def _pdf_response(category_ids, with_prices):
+    from django.http import FileResponse
+    from django.utils import timezone as _tz
+    from .pdf_catalogue import build_catalogue_pdf
+    path = build_catalogue_pdf(category_ids or None, with_prices=with_prices)
+    name = f"UDL_Catalogue_{_tz.localdate():%Y-%m-%d}{'' if with_prices else '_no_prices'}.pdf"
+    return FileResponse(open(path, "rb"), content_type="application/pdf",
+                        as_attachment=False, filename=name)
+
+
+@access_required("view_catalogue")
+def catalogue_pdf(request):
+    """Options page; with ?go=1 it returns the PDF."""
+    categories = Category.objects.filter(is_active=True).order_by("name")
+    if request.GET.get("go"):
+        ids = [int(x) for x in request.GET.getlist("cat") if x.isdigit()]
+        with_prices = request.GET.get("prices") == "1"
+        return _pdf_response(ids, with_prices)
+    return render(request, "catalogue/catalogue_pdf.html", {"categories": categories})
+
+
+def catalogue_pdf_signed(request, token):
+    """Download link for the mobile app (opened in the phone's browser, which
+    has no login). The link is signed and expires after 15 minutes."""
+    from django.core import signing
+    from django.http import HttpResponseForbidden
+    try:
+        data = signing.loads(token, salt=PDF_LINK_SALT, max_age=PDF_LINK_MAX_AGE)
+    except signing.BadSignature:
+        return HttpResponseForbidden("This catalogue link has expired. Please download it again from the app.")
+    return _pdf_response(data.get("c") or [], bool(data.get("p")))

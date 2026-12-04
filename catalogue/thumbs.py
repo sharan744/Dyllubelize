@@ -21,23 +21,27 @@ THUMB_QUALITY = 80
 THUMB_DIR = "thumbs"
 
 
-def _thumb_rel(image_field):
+def _thumb_rel(image_field, size=None):
     """Relative media path of the thumbnail for this image, or None."""
+    size = size or THUMB_MAX
     try:
         src = image_field.path
         mtime = int(os.path.getmtime(src))
     except (ValueError, NotImplementedError, OSError):
         return None
     stem, _ext = os.path.splitext(image_field.name)
-    return f"{THUMB_DIR}/{stem}_{mtime}_{THUMB_MAX}.jpg"
+    return f"{THUMB_DIR}/{stem}_{mtime}_{size}.jpg"
 
 
-def ensure_thumb(image_field):
+def ensure_thumb(image_field, size=None, quality=None):
     """Create the thumbnail if it doesn't exist yet. Returns its relative path
-    (or None if the photo is missing / unreadable)."""
+    (or None if the photo is missing / unreadable). size/quality default to the
+    app's 640px copy; the catalogue PDF asks for a smaller one."""
     if not image_field:
         return None
-    rel = _thumb_rel(image_field)
+    size = size or THUMB_MAX
+    quality = quality or THUMB_QUALITY
+    rel = _thumb_rel(image_field, size)
     if rel is None:
         return None
     dest = os.path.join(settings.MEDIA_ROOT, rel)
@@ -53,13 +57,13 @@ def ensure_thumb(image_field):
             except EOFError:
                 pass
             im = im.convert("RGBA") if im.mode in ("P", "LA", "RGBA") else im.convert("RGB")
-            im.thumbnail((THUMB_MAX, THUMB_MAX))
+            im.thumbnail((size, size))
             if im.mode == "RGBA":     # transparent PNG -> white background
                 bg = Image.new("RGB", im.size, (255, 255, 255))
                 bg.paste(im, mask=im.split()[-1])
                 im = bg
             tmp = dest + ".tmp"
-            im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True, progressive=True)
+            im.save(tmp, "JPEG", quality=quality, optimize=True, progressive=True)
             os.replace(tmp, dest)
         return rel
     except Exception:  # never break the API because of one bad photo

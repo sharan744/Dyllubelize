@@ -16,6 +16,8 @@ from catalogue.models import Category, Product, StockMovement
 from orders.models import (
     Customer, Order, OrderItem, OrderStatus, STATUS_PIPELINE, price_ex_gst,
 )
+from django.core import signing
+from django.urls import reverse
 from .serializers import (
     UserSerializer, CategorySerializer, ProductSerializer, ProductDetailSerializer,
     CustomerSerializer, OrderListSerializer, OrderDetailSerializer,
@@ -385,3 +387,17 @@ def order_line_remove(request, pk):
         pass
     it.delete()
     return _order_resp(order, request)
+
+
+# ---------------------------------------------------------------- catalogue PDF
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def catalogue_pdf_link(request):
+    """A 15-minute download link for the catalogue PDF, for the app to open in
+    the phone's browser. ?categories=1,4,7 (empty = all) &prices=1|0"""
+    from catalogue.views import PDF_LINK_SALT, _parse_cat_ids
+    ids = _parse_cat_ids(request.GET.get("categories", ""))
+    prices = request.GET.get("prices", "1") not in ("0", "false", "no")
+    token = signing.dumps({"c": ids, "p": 1 if prices else 0}, salt=PDF_LINK_SALT)
+    url = request.build_absolute_uri(reverse("catalogue_pdf_signed", args=[token]))
+    return Response({"url": url})

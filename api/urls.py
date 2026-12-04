@@ -31,6 +31,7 @@ urlpatterns = [
     path("orders/<int:pk>/invoice/", views2.order_invoice, name="api_order_invoice"),
     path("orders/<int:pk>/dispatch/", views2.order_dispatch, name="api_order_dispatch"),
     path("incentives/", views2.incentives, name="api_incentives"),
+    path("catalogue/pdf-link/", views.catalogue_pdf_link, name="api_catalogue_pdf_link"),
 
     # suppliers
     path("suppliers/", views2.suppliers, name="api_suppliers"),

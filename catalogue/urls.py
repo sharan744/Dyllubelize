@@ -4,6 +4,8 @@ from . import views
 urlpatterns = [
     path("", views.catalogue_browse, name="catalogue"),
     path("product/<int:pk>/", views.product_detail, name="product_detail"),
+    path("pdf/", views.catalogue_pdf, name="catalogue_pdf"),
+    path("pdf/s/<str:token>/", views.catalogue_pdf_signed, name="catalogue_pdf_signed"),
     # Categories
     path("categories/", views.category_list, name="category_list"),
     path("categories/new/", views.category_create, name="category_create"),

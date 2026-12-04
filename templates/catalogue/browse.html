@@ -4,6 +4,7 @@
 {% block page_title %}Product Catalogue{% endblock %}
 {% block subheading %}<div class="sub">{{ products|length }} product(s) available</div>{% endblock %}
 {% block topbar_actions %}
+  <a href="{% url 'catalogue_pdf' %}" class="btn btn-soft">{% include 'core/_icon.html' with name='file' %} Catalogue PDF</a>
   {% if user.is_admin_role %}
   <a href="{% url 'product_create' %}" class="btn btn-primary">{% include 'core/_icon.html' with name='plus' %} Add Product</a>
   {% endif %}
