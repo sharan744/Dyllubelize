@@ -47,11 +47,18 @@ def ensure_thumb(image_field, size=None, quality=None):
     dest = os.path.join(settings.MEDIA_ROOT, rel)
     if os.path.exists(dest):
         return rel
+    # A smaller copy (e.g. for the catalogue PDF) is made from the 640px copy,
+    # not the original: originals can be 10+ MB and take far longer to open.
+    source = image_field.path
+    if size < THUMB_MAX:
+        base_rel = ensure_thumb(image_field)
+        if base_rel:
+            source = os.path.join(settings.MEDIA_ROOT, base_rel)
     try:
         from PIL import Image
 
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with Image.open(image_field.path) as im:
+        with Image.open(source) as im:
             try:
                 im.seek(0)            # first frame of animated GIF / WebP
             except EOFError:

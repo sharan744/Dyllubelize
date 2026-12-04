@@ -13,6 +13,7 @@ build_catalogue_pdf(category_ids=None, with_prices=True) -> absolute path of a P
 import hashlib
 import io
 import os
+import threading
 
 from django.conf import settings
 from django.contrib.staticfiles import finders
@@ -56,6 +57,48 @@ def _fingerprint(cats, prods, with_prices):
     return h.hexdigest()[:20]
 
 
+def catalogue_pdf_path(category_ids=None, with_prices=True):
+    """Where this catalogue's PDF is (or will be) cached, and whether it is ready."""
+    cats, prods = _products(category_ids)
+    key = _fingerprint(cats, prods, with_prices)
+    out_dir = os.path.join(settings.MEDIA_ROOT, CACHE_DIR)
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"catalogue_{key}.pdf")
+    return path, os.path.exists(path)
+
+
+_building = set()
+_lock = threading.Lock()
+
+
+def start_catalogue_pdf(category_ids=None, with_prices=True):
+    """Return the PDF path if ready; otherwise build it in a background thread
+    (so a slow first build is not cut off by the web server's time limit) and
+    return None. Calling again while it builds does not start a second build."""
+    path, ready = catalogue_pdf_path(category_ids, with_prices)
+    if ready:
+        return path
+    with _lock:
+        if path in _building:
+            return None
+        _building.add(path)
+
+    def run():
+        from django.db import close_old_connections
+        try:
+            build_catalogue_pdf(category_ids, with_prices)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Catalogue PDF build failed")
+        finally:
+            close_old_connections()
+            with _lock:
+                _building.discard(path)
+
+    threading.Thread(target=run, daemon=True).start()
+    return None
+
+
 def build_catalogue_pdf(category_ids=None, with_prices=True):
     cats, prods = _products(category_ids)
     key = _fingerprint(cats, prods, with_prices)
@@ -64,7 +107,7 @@ def build_catalogue_pdf(category_ids=None, with_prices=True):
     path = os.path.join(out_dir, f"catalogue_{key}.pdf")
     if os.path.exists(path):
         return path
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "wb") as fh:
         fh.write(_render(cats, prods, with_prices))
     os.replace(tmp, path)

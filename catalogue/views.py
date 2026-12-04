@@ -173,14 +173,30 @@ def _parse_cat_ids(raw):
     return ids
 
 
-def _pdf_response(category_ids, with_prices):
+def _pdf_file(path, with_prices):
     from django.http import FileResponse
     from django.utils import timezone as _tz
-    from .pdf_catalogue import build_catalogue_pdf
-    path = build_catalogue_pdf(category_ids or None, with_prices=with_prices)
     name = f"UDL_Catalogue_{_tz.localdate():%Y-%m-%d}{'' if with_prices else '_no_prices'}.pdf"
     return FileResponse(open(path, "rb"), content_type="application/pdf",
                         as_attachment=False, filename=name)
+
+
+def _pdf_or_preparing(category_ids, with_prices, html_refresh=False):
+    """The PDF if it is ready; otherwise start building it and answer 202
+    (JSON for the web page, a self-refreshing page for a phone browser)."""
+    from django.http import HttpResponse, JsonResponse
+    from .pdf_catalogue import start_catalogue_pdf
+    path = start_catalogue_pdf(category_ids or None, with_prices=with_prices)
+    if path:
+        return _pdf_file(path, with_prices)
+    if html_refresh:
+        return HttpResponse(
+            '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="refresh" content="5"><title>Preparing catalogue…</title>'
+            '<body style="font-family:system-ui,sans-serif;text-align:center;padding:60px 20px;color:#333">'
+            '<h2>Preparing your catalogue…</h2><p>This page refreshes by itself and the PDF opens '
+            'as soon as it is ready. The first time can take a minute or two.</p></body>', status=202)
+    return JsonResponse({"status": "preparing"}, status=202)
 
 
 @access_required("view_catalogue")
@@ -190,7 +206,7 @@ def catalogue_pdf(request):
     if request.GET.get("go"):
         ids = [int(x) for x in request.GET.getlist("cat") if x.isdigit()]
         with_prices = request.GET.get("prices") == "1"
-        return _pdf_response(ids, with_prices)
+        return _pdf_or_preparing(ids, with_prices)
     return render(request, "catalogue/catalogue_pdf.html", {"categories": categories})
 
 
@@ -203,4 +219,4 @@ def catalogue_pdf_signed(request, token):
         data = signing.loads(token, salt=PDF_LINK_SALT, max_age=PDF_LINK_MAX_AGE)
     except signing.BadSignature:
         return HttpResponseForbidden("This catalogue link has expired. Please download it again from the app.")
-    return _pdf_response(data.get("c") or [], bool(data.get("p")))
+    return _pdf_or_preparing(data.get("c") or [], bool(data.get("p")), html_refresh=True)
