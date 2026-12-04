@@ -394,10 +394,11 @@ def order_line_remove(request, pk):
 @permission_classes([IsAuthenticated])
 def catalogue_pdf_link(request):
     """A 15-minute download link for the catalogue PDF, for the app to open in
-    the phone's browser. ?categories=1,4,7 (empty = all) &prices=1|0"""
+    the phone's browser. ?categories=1,4,7 (empty = all) &prices=1|0 &layout=grid|detailed"""
     from catalogue.views import PDF_LINK_SALT, _parse_cat_ids
     ids = _parse_cat_ids(request.GET.get("categories", ""))
     prices = request.GET.get("prices", "1") not in ("0", "false", "no")
-    token = signing.dumps({"c": ids, "p": 1 if prices else 0}, salt=PDF_LINK_SALT)
+    layout = "d" if request.GET.get("layout") == "detailed" else "g"
+    token = signing.dumps({"c": ids, "p": 1 if prices else 0, "l": layout}, salt=PDF_LINK_SALT)
     url = request.build_absolute_uri(reverse("catalogue_pdf_signed", args=[token]))
     return Response({"url": url})

@@ -40,27 +40,37 @@ def _products(category_ids):
         cats = cats.filter(pk__in=category_ids)
     cats = list(cats.order_by("name"))
     prods = (Product.objects.filter(is_active=True, category__in=cats)
-             .select_related("category").order_by("category__name", "name"))
+             .select_related("category").prefetch_related("specs")
+             .order_by("category__name", "name"))
     return cats, list(prods)
 
 
-def _fingerprint(cats, prods, with_prices):
+def _fingerprint(cats, prods, with_prices, layout="grid"):
     from core.models import SiteSetting
     s = SiteSetting.get()
     h = hashlib.sha1()
-    h.update(f"v5|{with_prices}|{s.company_name}|{s.address}|{s.phone}|{s.email}|"
+    h.update(f"v7|{layout}|{with_prices}|{s.company_name}|{s.address}|{s.phone}|{s.email}|"
              f"{getattr(s, 'tax_enabled', False)}|{timezone.localdate():%Y-%m}".encode())
     for c in cats:
         h.update(f"c{c.pk}:{c.name}|".encode())
     for p in prods:
         h.update(f"p{p.pk}:{p.name}:{p.sku}:{p.selling_price}:{p.unit}:{p.image.name if p.image else ''}|".encode())
+        if layout == "detailed":
+            h.update(f"{p.brand}|{p.long_description}|".encode())
+            for sp in p.specs.all():
+                h.update(f"{sp.label}={sp.value}|".encode())
     return h.hexdigest()[:20]
 
 
-def catalogue_pdf_path(category_ids=None, with_prices=True):
+def _layout(layout):
+    return "detailed" if layout == "detailed" else "grid"
+
+
+def catalogue_pdf_path(category_ids=None, with_prices=True, layout="grid"):
     """Where this catalogue's PDF is (or will be) cached, and whether it is ready."""
+    layout = _layout(layout)
     cats, prods = _products(category_ids)
-    key = _fingerprint(cats, prods, with_prices)
+    key = _fingerprint(cats, prods, with_prices, layout)
     out_dir = os.path.join(settings.MEDIA_ROOT, CACHE_DIR)
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"catalogue_{key}.pdf")
@@ -71,11 +81,11 @@ _building = set()
 _lock = threading.Lock()
 
 
-def start_catalogue_pdf(category_ids=None, with_prices=True):
+def start_catalogue_pdf(category_ids=None, with_prices=True, layout="grid"):
     """Return the PDF path if ready; otherwise build it in a background thread
     (so a slow first build is not cut off by the web server's time limit) and
     return None. Calling again while it builds does not start a second build."""
-    path, ready = catalogue_pdf_path(category_ids, with_prices)
+    path, ready = catalogue_pdf_path(category_ids, with_prices, layout)
     if ready:
         return path
     with _lock:
@@ -86,7 +96,7 @@ def start_catalogue_pdf(category_ids=None, with_prices=True):
     def run():
         from django.db import close_old_connections
         try:
-            build_catalogue_pdf(category_ids, with_prices)
+            build_catalogue_pdf(category_ids, with_prices, layout)
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Catalogue PDF build failed")
@@ -99,9 +109,10 @@ def start_catalogue_pdf(category_ids=None, with_prices=True):
     return None
 
 
-def build_catalogue_pdf(category_ids=None, with_prices=True):
+def build_catalogue_pdf(category_ids=None, with_prices=True, layout="grid"):
+    layout = _layout(layout)
     cats, prods = _products(category_ids)
-    key = _fingerprint(cats, prods, with_prices)
+    key = _fingerprint(cats, prods, with_prices, layout)
     out_dir = os.path.join(settings.MEDIA_ROOT, CACHE_DIR)
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"catalogue_{key}.pdf")
@@ -109,7 +120,7 @@ def build_catalogue_pdf(category_ids=None, with_prices=True):
         return path
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "wb") as fh:
-        fh.write(_render(cats, prods, with_prices))
+        fh.write(_render(cats, prods, with_prices, layout))
     os.replace(tmp, path)
     # keep the folder small: drop catalogues older than the newest 20
     try:
@@ -123,7 +134,7 @@ def build_catalogue_pdf(category_ids=None, with_prices=True):
 
 
 # ---------------------------------------------------------------------------
-def _render(cats, prods, with_prices):
+def _render(cats, prods, with_prices, layout="grid"):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4
@@ -154,7 +165,15 @@ def _render(cats, prods, with_prices):
     s_catn = st("cn", fontSize=8.5, leading=11, textColor=colors.white, alignment=2)
 
     def esc(t):
-        return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        # Full-width / special characters (e.g. "（", "＂", "×") -> plain ones the
+        # PDF font can draw; anything still unknown is dropped instead of showing ■.
+        import unicodedata
+        t = unicodedata.normalize("NFKC", t or "")
+        for a, b in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'),
+                     ("\u2013", "-"), ("\u2014", "-"), ("\u2033", '"'), ("\u2032", "'"), ("\u00d7", "x")):
+            t = t.replace(a, b)
+        t = t.encode("latin-1", "ignore").decode("latin-1")
+        return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     # ---- page decorations -------------------------------------------------
     logo = finders.find("img/dyllu-logo.png") or os.path.join(settings.STATIC_ROOT or "", "img/dyllu-logo.png")
@@ -276,6 +295,77 @@ def _render(cats, prods, with_prices):
                                ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
         return t
 
+    # ---- detailed layout: one product per row with description & specs ----
+    d_img = 52 * mm
+    d_txt = W - 2 * M - d_img - 10 * mm
+    s_dname = st("dn", fontName="Helvetica-Bold", fontSize=11, leading=14)
+    s_dmeta = st("dm", fontSize=8, leading=11, textColor=C(MUTE))
+    s_dprice = st("dp", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=C(ORANGE))
+    s_ddesc = st("dd", fontSize=8.5, leading=11.5)
+    s_dlab = st("dl", fontName="Helvetica-Bold", fontSize=7.8, leading=10, textColor=C(GREY))
+    s_dval = st("dv", fontSize=7.8, leading=10)
+
+    def photo_box(p, box):
+        rel = ensure_thumb(p.image, size=PDF_PHOTO_PX, quality=PDF_PHOTO_QUALITY) if p.image else None
+        fp = os.path.join(settings.MEDIA_ROOT, rel) if rel else None
+        if fp and os.path.exists(fp):
+            try:
+                from PIL import Image as PILImage
+                with PILImage.open(fp) as im:
+                    iw, ih = im.size
+                sc = min(box / iw, box / ih)
+                return Image(fp, width=iw * sc, height=ih * sc)
+            except Exception:
+                pass
+        return Paragraph((p.name or "?")[:1].upper(),
+                         st("ph2", fontName="Helvetica-Bold", fontSize=30, leading=34,
+                            textColor=C(MUTE), alignment=TA_CENTER))
+
+    def detail_row(p):
+        info = [Paragraph(esc(p.name), s_dname)]
+        meta = [f"SKU: <b>{esc(p.sku)}</b>"]
+        if p.brand:
+            meta.append(f"Brand: {esc(p.brand)}")
+        meta.append(f"Unit: {esc(p.get_unit_display())}")
+        info.append(Paragraph("&nbsp;&nbsp;·&nbsp;&nbsp;".join(meta), s_dmeta))
+        if with_prices:
+            info.append(Spacer(1, 3))
+            info.append(Paragraph(f"{cur}{p.selling_price:,.2f}"
+                                  f"<font size='7.5' color='{MUTE}'> / {esc(p.get_unit_display())}{incl}</font>",
+                                  s_dprice))
+        desc = (p.long_description or "").strip()
+        if desc:
+            if len(desc) > 1500:
+                desc = desc[:1500].rsplit(" ", 1)[0] + "…"
+            info.append(Spacer(1, 4))
+            info.append(Paragraph(esc(desc).replace("\r", "").replace("\n", "<br/>"), s_ddesc))
+        specs = [sp for sp in p.specs.all() if sp.label and sp.value]
+        if specs:
+            info.append(Spacer(1, 5))
+            # two label/value pairs per line
+            rows_ = []
+            for i in range(0, len(specs), 2):
+                pair = specs[i:i + 2]
+                r = []
+                for sp in pair:
+                    r += [Paragraph(esc(sp.label), s_dlab), Paragraph(esc(sp.value), s_dval)]
+                r += ["", ""] * (2 - len(pair))
+                rows_.append(r)
+            q = d_txt / 2
+            spt = Table(rows_, colWidths=[q * 0.42, q * 0.58, q * 0.42, q * 0.58])
+            spt.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                     ("LINEBELOW", (0, 0), (-1, -1), 0.3, C(LINE)),
+                                     ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                                     ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+            info.append(spt)
+        row = Table([[photo_box(p, d_img - 6), info]], colWidths=[d_img, d_txt + 10 * mm])
+        row.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (0, 0), "CENTER"),
+                                 ("BACKGROUND", (0, 0), (0, 0), C(CARD)),
+                                 ("BOX", (0, 0), (-1, -1), 0.5, C(LINE)),
+                                 ("LEFTPADDING", (1, 0), (1, 0), 10), ("RIGHTPADDING", (1, 0), (1, 0), 8),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+        return row
+
     by_cat = {}
     for p in prods:
         by_cat.setdefault(p.category_id, []).append(p)
@@ -286,7 +376,7 @@ def _render(cats, prods, with_prices):
         if not items:
             continue
         if not first:
-            story.append(Spacer(1, 8))
+            story.append(PageBreak())      # every category starts on a new page
         first = False
         band = Table([[Paragraph(esc(c.name), s_cat), Paragraph(f"{len(items)} products", s_catn)]],
                      colWidths=[(W - 2 * M) * 0.75, (W - 2 * M) * 0.25])
@@ -295,6 +385,12 @@ def _render(cats, prods, with_prices):
                                   ("ALIGN", (1, 0), (1, 0), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                   ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
                                   ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
+        if layout == "detailed":
+            story.append(KeepTogether([band, Spacer(1, 6), detail_row(items[0])]))
+            for p in items[1:]:
+                story.append(Spacer(1, 6))
+                story.append(KeepTogether([detail_row(p)]))
+            continue
         rows = []
         for i in range(0, len(items), cols):
             row = [card(p) for p in items[i:i + cols]]

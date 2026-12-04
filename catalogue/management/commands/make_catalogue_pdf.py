@@ -15,9 +15,9 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         import os
         from catalogue.pdf_catalogue import build_catalogue_pdf
-        for prices in (True, False):
+        for layout, prices in (("grid", True), ("grid", False), ("detailed", True), ("detailed", False)):
             t = time.time()
-            path = build_catalogue_pdf(None, with_prices=prices)
+            path = build_catalogue_pdf(None, with_prices=prices, layout=layout)
             mb = os.path.getsize(path) / 1024 / 1024
             self.stdout.write(self.style.SUCCESS(
-                f"{'With' if prices else 'Without'} prices: {mb:.1f} MB in {time.time() - t:.0f}s  ({path})"))
+                f"{layout.title()} {'with' if prices else 'without'} prices: {mb:.1f} MB in {time.time() - t:.0f}s  ({path})"))

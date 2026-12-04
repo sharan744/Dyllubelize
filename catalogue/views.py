@@ -173,22 +173,23 @@ def _parse_cat_ids(raw):
     return ids
 
 
-def _pdf_file(path, with_prices):
+def _pdf_file(path, with_prices, layout="grid"):
     from django.http import FileResponse
     from django.utils import timezone as _tz
-    name = f"UDL_Catalogue_{_tz.localdate():%Y-%m-%d}{'' if with_prices else '_no_prices'}.pdf"
+    name = (f"UDL_Catalogue_{_tz.localdate():%Y-%m-%d}{'_detailed' if layout == 'detailed' else ''}"
+            f"{'' if with_prices else '_no_prices'}.pdf")
     return FileResponse(open(path, "rb"), content_type="application/pdf",
                         as_attachment=False, filename=name)
 
 
-def _pdf_or_preparing(category_ids, with_prices, html_refresh=False):
+def _pdf_or_preparing(category_ids, with_prices, html_refresh=False, layout="grid"):
     """The PDF if it is ready; otherwise start building it and answer 202
     (JSON for the web page, a self-refreshing page for a phone browser)."""
     from django.http import HttpResponse, JsonResponse
     from .pdf_catalogue import start_catalogue_pdf
-    path = start_catalogue_pdf(category_ids or None, with_prices=with_prices)
+    path = start_catalogue_pdf(category_ids or None, with_prices=with_prices, layout=layout)
     if path:
-        return _pdf_file(path, with_prices)
+        return _pdf_file(path, with_prices, layout)
     if html_refresh:
         return HttpResponse(
             '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -206,7 +207,8 @@ def catalogue_pdf(request):
     if request.GET.get("go"):
         ids = [int(x) for x in request.GET.getlist("cat") if x.isdigit()]
         with_prices = request.GET.get("prices") == "1"
-        return _pdf_or_preparing(ids, with_prices)
+        layout = "detailed" if request.GET.get("layout") == "detailed" else "grid"
+        return _pdf_or_preparing(ids, with_prices, layout=layout)
     return render(request, "catalogue/catalogue_pdf.html", {"categories": categories})
 
 
@@ -219,4 +221,5 @@ def catalogue_pdf_signed(request, token):
         data = signing.loads(token, salt=PDF_LINK_SALT, max_age=PDF_LINK_MAX_AGE)
     except signing.BadSignature:
         return HttpResponseForbidden("This catalogue link has expired. Please download it again from the app.")
-    return _pdf_or_preparing(data.get("c") or [], bool(data.get("p")), html_refresh=True)
+    return _pdf_or_preparing(data.get("c") or [], bool(data.get("p")), html_refresh=True,
+                             layout="detailed" if data.get("l") == "d" else "grid")

@@ -7,7 +7,13 @@
 <form method="get" id="pdf-form" data-no-guard="1" class="card card-pad" style="max-width:760px">
   <input type="hidden" name="go" value="1">
 
-  <h3 style="margin-top:0">Prices</h3>
+  <h3 style="margin-top:0">Layout</h3>
+  <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+    <input type="radio" name="layout" value="grid" checked> Grid <span class="muted">— 12 products a page: photo, name, SKU, price</span></label>
+  <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
+    <input type="radio" name="layout" value="detailed"> Detailed <span class="muted">— one product a row with description, brand and all specifications</span></label>
+
+  <h3>Prices</h3>
   <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
     <input type="radio" name="prices" value="1" checked> With prices <span class="muted">(selling price{% if site.tax_enabled %}, incl. GST{% endif %})</span></label>
   <label class="small" style="display:flex;gap:8px;align-items:center">
